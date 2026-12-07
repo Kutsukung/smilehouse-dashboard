@@ -20,6 +20,8 @@
   - อัปเดต Apps Script ด้วย Deploy > Manage deployments > New version (URL เดิม) ไม่ต้องแก้ไฟล์นี้
   - แก้ไฟล์นี้เฉพาะเมื่อ URL แดชบอร์ดเปลี่ยน (กด New deployment)
   - Apps Script ต้องอนุญาตให้ฝังหน้า: doGet ใน Code.gs มี setXFrameOptionsMode(ALLOWALL) (รุ่น 1.1 ขึ้นไป)
+  - รุ่น 1.9 (7 ธ.ค. 2569): ปุ่ม "แชร์ PDF" ของสลิป DF บนมือถืออยู่ที่หน้านี้ (กรอบของ Apps Script เปิดหน้าต่างแชร์ของเครื่องเองไม่ได้)
+    แดชบอร์ดส่งไฟล์ PDF มาให้ตอนเปิดสลิป หน้านี้แสดงปุ่มลอยด้านล่าง กดแล้วขึ้นหน้าต่างแชร์ทันที
 -->
 <style>
   :root { --page:#f4f2ee; --card:#fff; --ink:#17191c; --muted:#6b6e73; --brand:#a5614f; --ring:#e2ddd6; color-scheme: light dark; }
@@ -47,12 +49,18 @@
   .err { color: #c0392b; font-size: 14px; min-height: 1.2em; margin: 6px 0 0; }
   .ok { color: #2e7d4f; font-weight: 600; }
   .ic { display: inline-block; min-width: 1.4em; text-align: center; font-weight: 700; }
+  /* ปุ่มแชร์ไฟล์ PDF ของสลิป (แดชบอร์ด 1.9): ลอยกลางล่าง เหนือกรอบแดชบอร์ด แสดงเฉพาะตอนเปิดสลิปบนมือถือ */
+  #share { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 5;
+    font: inherit; font-size: 17px; font-weight: 700; padding: 14px 26px; border-radius: 999px; border: 0; background: var(--brand); color: #fff;
+    box-shadow: 0 8px 26px rgba(0,0,0,.34); cursor: pointer; white-space: nowrap; max-width: calc(100% - 28px); -webkit-tap-highlight-color: transparent; }
+  #share:disabled { opacity: .78; font-weight: 600; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div id="wait" hidden><div><img src="icons/apple-touch-icon.png" alt="">กำลังเปิด Smilehouse Dashboard…</div></div>
 <iframe id="app" title="Smilehouse Dashboard" hidden></iframe>
+<button id="share" type="button" hidden disabled>กำลังเตรียม PDF…</button>
 
 <main id="home" hidden>
   <div class="card hero">
@@ -169,10 +177,11 @@
   }
   addEventListener('message', function (ev) {
     var d = ev.data;
-    if (!d || typeof d !== 'object' || (d.fdDash !== 'get' && d.fdDash !== 'put')) return;
+    if (!d || typeof d !== 'object' || (d.fdDash !== 'get' && d.fdDash !== 'put' && d.fdDash !== 'share')) return;
     if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(ev.origin) || !fromDash(ev.source)) return;
+    if (d.fdDash === 'share') { shareMsg(d); return; }
     if (d.fdDash === 'get') {
-      var r = { fdDash: 'tok', tok: '', name: '', app: standalone };
+      var r = { fdDash: 'tok', tok: '', name: '', app: standalone, share: CAN_SHARE };
       try { r.tok = localStorage.getItem(STORE.tok) || ''; r.name = localStorage.getItem(STORE.name) || ''; } catch (e) { /* */ }
       ev.source.postMessage(r, ev.origin);
     } else if (STORE.hasOwnProperty(d.k)) {
@@ -182,6 +191,33 @@
       } catch (e) { /* เก็บไม่ได้ ต้องเข้าสู่ระบบใหม่ครั้งหน้า */ }
     }
   });
+
+  // ---------- แชร์ไฟล์ PDF ของสลิป (1.9) ----------
+  // แดชบอร์ดบอกสถานะ: wait = เปิดสลิปแล้ว กำลังสร้างไฟล์ · file = ไฟล์พร้อม (name, buf) · off = ปิดสลิป
+  // ปุ่มอยู่ที่หน้านี้ (เว็บหลัก) การแตะจึงเป็นการแตะของหน้านี้เอง เรียกหน้าต่างแชร์ของเครื่องได้ทันทีโดยไม่ผ่านหน้า preview
+  var CAN_SHARE = false, shareFile = null, shareBusy = false;
+  try { CAN_SHARE = !!(navigator.share && navigator.canShare && typeof File === 'function' && navigator.canShare({ files: [new File(['%PDF-1.4'], 'a.pdf', { type: 'application/pdf' })] })); } catch (e) { CAN_SHARE = false; }
+  function shareMsg(d) {
+    var b = $('share');
+    if (d.st === 'wait') { shareFile = null; b.textContent = 'กำลังเตรียม PDF…'; b.disabled = true; b.hidden = false; }
+    else if (d.st === 'file' && d.buf instanceof ArrayBuffer && d.buf.byteLength > 0 && d.buf.byteLength < 40 * 1024 * 1024) {
+      var name = String(d.name || 'slip.pdf').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').slice(0, 150); if (!/\.pdf$/i.test(name)) name += '.pdf';
+      try { shareFile = new File([d.buf], name, { type: 'application/pdf' }); } catch (e) { shareFile = null; }
+      b.textContent = '📤 แชร์ PDF'; b.disabled = !shareFile; b.hidden = !shareFile;
+    } else { shareFile = null; b.hidden = true; b.disabled = true; }
+  }
+  $('share').onclick = function () {
+    var f = shareFile, b = $('share');
+    if (!f || shareBusy) return;
+    var save = function () { // เครื่องไม่ให้แชร์ไฟล์: บันทึกไฟล์แทน
+      var a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
+    };
+    var can = false; try { can = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [f] })); } catch (e) { can = false; }
+    if (!can) { save(); return; }
+    shareBusy = true;
+    navigator.share({ files: [f], title: f.name.replace(/\.pdf$/i, '') }).then(function () { shareBusy = false; }, function (e) { shareBusy = false; if (!e || e.name !== 'AbortError') save(); });
+  };
 
   // Android: ปุ่มติดตั้งของ Chrome (ถ้าเครื่องรองรับ)
   var deferred = null;
