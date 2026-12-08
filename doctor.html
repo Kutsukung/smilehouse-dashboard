@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>สลิป DF ทันตแพทย์ · Smile House</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f4f2ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<!--
+  เว็บให้หมอดูสลิป DF ของตัวเอง (แดชบอร์ด 1.10) · หน้านี้คือ Endpoint URL ของ LIFF app (LINE Login)
+  หน้าที่ของหน้านี้: เข้าด้วย LINE (LIFF) แล้วส่ง ID token ให้หน้าเว็บหมอของ Apps Script ที่ฝังอยู่ในกรอบ · ตัวหน้าเว็บหมอและสลิปอยู่ใน Apps Script ทั้งหมด
+  - ลิงก์ที่ส่งให้หมอ: https://liff.line.me/<LIFF ID>  (ดูได้ในแท็บ ตั้งค่า ของแดชบอร์ด)
+  - LIFF ID ไม่ต้องใส่ในไฟล์นี้: หน้าเว็บหมอของ Apps Script บอกมาเอง (ตั้งในแท็บ ตั้งค่า ของแดชบอร์ด) แล้วหน้านี้จำไว้ในเครื่อง
+  - DASH_URL ต้องเป็นลิงก์เดียวกับใน index.html · แก้เฉพาะเมื่อ URL แดชบอร์ดเปลี่ยน (กด New deployment)
+  - ปุ่ม "แชร์ PDF" บนมือถืออยู่ที่หน้านี้ เหมือน index.html (กรอบของ Apps Script เปิดหน้าต่างแชร์ของเครื่องเองไม่ได้)
+-->
+<style>
+  :root { --page:#f4f2ee; --card:#fff; --ink:#17191c; --muted:#6b6e73; --brand:#86756d; --ring:#e2ddd6; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --page:#0d0d0d; --card:#1a1a19; --ink:#f0efec; --muted:#a3a29b; --ring:#2c2c2a; --brand:#bba99f; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--ink);
+    font-family: "IBM Plex Sans Thai","Noto Sans Thai",system-ui,-apple-system,"Segoe UI","Leelawadee UI",sans-serif; }
+  #app { position: fixed; left: 0; right: 0; top: env(safe-area-inset-top); bottom: env(safe-area-inset-bottom);
+    width: 100%; height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border: 0; background: transparent; }
+  #msg { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; z-index: 3; background: var(--page); }
+  #msg .card { background: var(--card); border: 1px solid var(--ring); border-radius: 18px; padding: 24px 20px; max-width: 380px; width: 100%; }
+  #msg img { width: 76px; height: 76px; border-radius: 18px; display: block; margin: 0 auto 12px; }
+  #msg h1 { font-size: 18px; margin: 0 0 6px; }
+  #msg p { font-size: 15px; line-height: 1.55; color: var(--muted); margin: 0; }
+  #msg button { display: block; width: 100%; font: inherit; font-size: 16px; font-weight: 600; padding: 12px 16px; border-radius: 12px; border: 0; background: var(--brand); color: #fff; margin-top: 16px; cursor: pointer; }
+  #share { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 5;
+    font: inherit; font-size: 17px; font-weight: 700; padding: 14px 26px; border-radius: 999px; border: 0; background: var(--brand); color: #fff;
+    box-shadow: 0 8px 26px rgba(0,0,0,.34); cursor: pointer; white-space: nowrap; max-width: calc(100% - 28px); -webkit-tap-highlight-color: transparent; }
+  #share:disabled { opacity: .78; font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<iframe id="app" title="สลิป DF ทันตแพทย์"></iframe>
+<div id="msg"><div class="card"><img src="icons/apple-touch-icon.png" alt=""><h1 id="m-t">สลิป DF ทันตแพทย์</h1><p id="m-p">กำลังเปิด…</p><button id="m-b" type="button" hidden>ลองใหม่</button></div></div>
+<button id="share" type="button" hidden disabled>กำลังเตรียม PDF…</button>
+
+<script>
+(function () {
+  // URL แดชบอร์ด (Apps Script Web app) ตัวเดียวกับ index.html · เปลี่ยนเฉพาะเมื่อกด New deployment
+  var DASH_URL = 'https://script.google.com/macros/s/AKfycbyoXRDE2Wog0X-OCYWFBA2OeT8sXtOjmS9hdv4GlGIQlwXAmiuryPzAScvIq5RO3MM8/exec';
+  var LIFF_SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
+  var K_LIFF = 'smilehouse-doc-liff', K_TRY = 'smilehouse-doc-try';
+  var $ = function (id) { return document.getElementById(id); };
+  var get = function (s, k) { try { return s.getItem(k) || ''; } catch (e) { return ''; } };
+  var put = function (s, k, v) { try { if (v) s.setItem(k, v); else s.removeItem(k); } catch (e) { /* */ } };
+
+  function show(title, text, retry) {
+    $('m-t').textContent = title; $('m-p').textContent = text; $('m-b').hidden = !retry; $('msg').hidden = false;
+    $('m-b').onclick = retry || null;
+  }
+  function hide() { $('msg').hidden = true; }
+
+  // ---------- LINE (LIFF) ----------
+  // เริ่ม LIFF ด้วย LIFF ID ที่จำไว้จากครั้งก่อนทันที (ไม่ต้องรอกรอบแดชบอร์ด) · ครั้งแรกของเครื่อง รอกรอบแดชบอร์ดบอก LIFF ID ก่อน
+  var liffId = '', liffState = null; // liffState: Promise ที่จบเมื่อ LIFF พร้อมและเข้า LINE แล้ว
+  // ลิงก์ที่ระบุสลิป (ใช้กับข้อความแจ้งเตือนในรุ่น 1.11): ?b=สาขา&cyc=2026-11
+  var q = new URLSearchParams(location.search), OPEN = /^\d{4}-\d{2}$/.test(q.get('cyc') || '') ? { b: String(q.get('b') || '').slice(0, 60), cyc: q.get('cyc') } : null;
+  function sdk() {
+    return new Promise(function (ok, bad) {
+      if (window.liff) return ok();
+      var s = document.createElement('script'); s.src = LIFF_SDK; s.onload = function () { window.liff ? ok() : bad(new Error('โหลด LINE ไม่ครบ')); };
+      s.onerror = function () { bad(new Error('โหลดส่วนเชื่อมต่อ LINE ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่')); }; document.head.appendChild(s);
+    });
+  }
+  function tokenOK() {
+    try { var t = liff.getIDToken(), d = liff.getDecodedIDToken(); return !!t && !!d && d.exp * 1000 > Date.now() + 20000; } catch (e) { return false; }
+  }
+  // เข้า LINE ใหม่เพื่อขอ ID token ชุดใหม่ · กันวนซ้ำ: ไม่เกิน 2 ครั้งต่อ 2 นาที
+  function freshLogin() {
+    var now = Date.now(), tr = get(sessionStorage, K_TRY).split(',').map(Number).filter(function (t) { return now - t < 120000; });
+    if (tr.length >= 2) { show('เข้าด้วย LINE ไม่ได้', 'ยืนยันตัวกับ LINE ไม่สำเร็จ ปิดหน้านี้แล้วเปิดลิงก์จาก LINE อีกครั้ง', function () { put(sessionStorage, K_TRY, ''); location.reload(); }); return; }
+    tr.push(now); put(sessionStorage, K_TRY, tr.join(','));
+    try { if (liff.isLoggedIn()) liff.logout(); } catch (e) { /* */ }
+    if (liff.isInClient()) location.reload(); // ในแอป LINE: เปิดหน้าใหม่ได้ token ใหม่เอง
+    else liff.login({ redirectUri: location.href });
+  }
+  function startLiff(id) {
+    liffId = id;
+    liffState = sdk().then(function () { return liff.init({ liffId: id }); }).then(function () {
+      if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return new Promise(function () {}); } // ไปหน้าเข้า LINE
+      if (!tokenOK()) { freshLogin(); return new Promise(function () {}); }
+      return true;
+    });
+    liffState.then(sendTok, function (e) {
+      show('เข้าด้วย LINE ไม่ได้', String((e && e.message) || e) + ' · ถ้าเปิดจากลิงก์เก่า ขอลิงก์ใหม่จากคลินิก', function () { location.reload(); });
+    });
+  }
+
+  // ---------- กรอบหน้าเว็บหมอ (Apps Script) ----------
+  // รับเฉพาะข้อความจากกรอบของหน้านี้ที่มาจาก *.googleusercontent.com
+  var peer = null; // { win, origin } ของหน้าเว็บหมอที่บอกว่าพร้อมแล้ว
+  function fromApp(src) {
+    var f = $('app');
+    if (!src || !f.contentWindow) return false;
+    return (function walk(w, d) {
+      if (w === src) return true;
+      if (d > 4) return false;
+      try { for (var i = 0; i < w.length; i++) if (walk(w[i], d + 1)) return true; } catch (e) { /* ข้ามกรอบที่เข้าไม่ได้ */ }
+      return false;
+    })(f.contentWindow, 0);
+  }
+  var sent = false;
+  function sendTok() {
+    if (!peer || !liffState || sent) return;
+    liffState.then(function () {
+      if (sent || !peer) return;
+      if (!tokenOK()) { freshLogin(); return; }
+      sent = true; hide();
+      peer.win.postMessage({ fdDoc: 'tok', idToken: liff.getIDToken(), share: CAN_SHARE, inClient: !!liff.isInClient(), open: OPEN }, peer.origin);
+    }, function () { /* แสดงข้อความแล้วใน startLiff */ });
+  }
+  addEventListener('message', function (ev) {
+    var d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(ev.origin) || !fromApp(ev.source)) return;
+    if (d.fdDash === 'share') { shareMsg(d); return; }
+    if (d.fdDoc === 'ready') {
+      peer = { win: ev.source, origin: ev.origin }; sent = false;
+      var id = String(d.liff || '');
+      if (!/^\d{8,12}-[A-Za-z0-9]{6,12}$/.test(id)) { hide(); return; } // ยังไม่ได้ตั้งค่า: หน้าเว็บหมอแสดงข้อความเอง
+      if (id !== liffId) { put(localStorage, K_LIFF, id); if (liffState) { location.reload(); return; } startLiff(id); }
+      sendTok();
+    } else if (d.fdDoc === 'relogin') {
+      sent = false;
+      if (d.expired || !tokenOK()) freshLogin(); else sendTok();
+    } else if (d.fdDoc === 'external') { // เปิดหน้านี้ในเบราว์เซอร์ของเครื่อง (แอป LINE บางรุ่นแชร์/บันทึกไฟล์ไม่ได้)
+      try { liff.openWindow({ url: 'https://liff.line.me/' + liffId, external: true }); } catch (e) { /* */ }
+    }
+  });
+
+  // ---------- แชร์ไฟล์ PDF ของสลิป (เหมือน index.html) ----------
+  var CAN_SHARE = false, shareFile = null, shareBusy = false;
+  try { CAN_SHARE = !!(navigator.share && navigator.canShare && typeof File === 'function' && navigator.canShare({ files: [new File(['%PDF-1.4'], 'a.pdf', { type: 'application/pdf' })] })); } catch (e) { CAN_SHARE = false; }
+  function shareMsg(d) {
+    var b = $('share');
+    if (d.st === 'wait') { shareFile = null; b.textContent = 'กำลังเตรียม PDF…'; b.disabled = true; b.hidden = false; }
+    else if (d.st === 'file' && d.buf instanceof ArrayBuffer && d.buf.byteLength > 0 && d.buf.byteLength < 40 * 1024 * 1024) {
+      var name = String(d.name || 'slip.pdf').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').slice(0, 150); if (!/\.pdf$/i.test(name)) name += '.pdf';
+      try { shareFile = new File([d.buf], name, { type: 'application/pdf' }); } catch (e) { shareFile = null; }
+      b.textContent = '📤 แชร์ PDF'; b.disabled = !shareFile; b.hidden = !shareFile;
+    } else { shareFile = null; b.hidden = true; b.disabled = true; }
+  }
+  $('share').onclick = function () {
+    var f = shareFile;
+    if (!f || shareBusy) return;
+    var save = function () {
+      var a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
+    };
+    var can = false; try { can = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [f] })); } catch (e) { can = false; }
+    if (!can) { save(); return; }
+    shareBusy = true;
+    navigator.share({ files: [f], title: f.name.replace(/\.pdf$/i, '') }).then(function () { shareBusy = false; }, function (e) { shareBusy = false; if (!e || e.name !== 'AbortError') save(); });
+  };
+
+  // ---------- เริ่ม ----------
+  var cached = get(localStorage, K_LIFF);
+  if (/^\d{8,12}-[A-Za-z0-9]{6,12}$/.test(cached)) startLiff(cached);
+  $('app').src = DASH_URL + '?page=doctor';
+  setTimeout(function () { if (!peer && !$('msg').hidden) show('เปิดหน้าไม่สำเร็จ', 'เชื่อมต่อระบบของคลินิกไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่', function () { location.reload(); }); }, 30000);
+})();
+</script>
+</body>
+</html>
